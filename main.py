@@ -1,183 +1,252 @@
-#!/usr/bin/env python3
-"""One Image: Grandpa Napping Through His Own Birthday Surprise - make.fun program/v1 entry. Draws one 1024x1024 PNG to
-/output/entry.png (or $MAKEFUN_OUTPUT_DIR/entry.png locally) with a pure
-stdlib rasteriser. No network. No text or lettering in the picture."""
+"""One Image: Grandpa Napping Through His Own Birthday Surprise.
 
-import math, os, struct, zlib
-S = 2; W = H = 1024
-buf = bytearray(W * S * H * S * 3)
-def put(x, y, c):
-    if 0 <= x < W * S and 0 <= y < H * S:
-        i = (y * W * S + x) * 3; buf[i:i+3] = bytes(c)
-def rect(x0, y0, x1, y1, c):
-    x0, x1 = max(0, int(x0*S)), min(W*S, int(x1*S))
-    if x1 <= x0: return
-    row = bytes(c) * (x1 - x0)
-    for y in range(max(0, int(y0*S)), min(H*S, int(y1*S))):
-        a = (y * W * S + x0) * 3; buf[a:a+len(row)] = row
-def ellipse(cx, cy, rx, ry, c):
-    for yy in range(int((cy-ry)*S), int((cy+ry)*S)+1):
-        t = (yy/S - cy) / ry
-        if abs(t) > 1: continue
-        dx = rx * math.sqrt(1 - t*t)
-        rect(cx-dx, yy/S, cx+dx, yy/S + 1/S, c)
-def circle(cx, cy, r, c): ellipse(cx, cy, r, r, c)
-def poly(pts, c):
-    ys = [p[1] for p in pts]
-    for yy in range(int(min(ys)*S), int(max(ys)*S)+1):
-        y = yy / S; xs = []
-        for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
-            if (y1 <= y < y2) or (y2 <= y < y1):
-                xs.append(x1 + (y-y1) * (x2-x1) / (y2-y1))
-        xs.sort()
-        for a, b in zip(xs[::2], xs[1::2]): rect(a, y, b, y + 1/S, c)
-def line(x1, y1, x2, y2, w, c):
-    n = max(2, int(math.hypot(x2-x1, y2-y1) * 2))
-    for i in range(n+1):
-        t = i / n; circle(x1+(x2-x1)*t, y1+(y2-y1)*t, w/2, c)
-def paw(x, y, s, c, ang=0):
-    ellipse(x, y, 16*s, 13*s, c)
-    for dx, dy in ((-20,-16),(-7,-24),(7,-24),(20,-16)):
-        ca, sa = math.cos(ang), math.sin(ang)
-        ellipse(x+(dx*ca-dy*sa)*s, y+(dx*sa+dy*ca)*s, 7*s, 9*s, c)
-def heart(cx, cy, s, c):
-    circle(cx-14*s, cy-8*s, 16*s, c); circle(cx+14*s, cy-8*s, 16*s, c)
-    poly([(cx-28*s, cy-2*s), (cx+28*s, cy-2*s), (cx, cy+34*s)], c)
-def save():
-    out = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"); os.makedirs(out, exist_ok=True)
-    raw = bytearray()
-    for y in range(H):
-        raw.append(0)
-        for x in range(W):
-            acc = [0, 0, 0]
-            for dy in range(S):
-                base = ((y*S+dy) * W * S + x*S) * 3
-                for dx in range(S):
-                    i = base + dx*3
-                    acc[0] += buf[i]; acc[1] += buf[i+1]; acc[2] += buf[i+2]
-            raw += bytes(v // (S*S) for v in acc)
-    def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag+data) & 0xffffffff)
-    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
-    p = os.path.join(out, "entry.png"); tmp = p + ".tmp"
-    with open(tmp, "wb") as f: f.write(png)
-    os.chmod(tmp, 0o644); os.replace(tmp, p)
-    print(f"wrote {p} ({len(png)} bytes, {W}x{H})")
+Grandpa is fast asleep in his armchair, party hat still on, while the
+family freezes mid-surprise around him: one relative holds the cake
+with lit candles, another grips balloons, a third has a party blower
+half unrolled, and everyone is whisper-shouting so as not to wake him.
+Little sleep symbols drift above his head.  The scene is drawn with
+PIL shapes on a 1024x1024 canvas and saved as ``preview.png``.
+"""
+
+import math
+import random
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+CANVAS = 1024
+MAX_BYTES = 1024 * 1024
+
+WALL = (246, 232, 210)
+FLOOR = (188, 146, 104)
+FLOOR_LINE = (162, 122, 82)
+CHAIR = (150, 84, 78)
+CHAIR_DARK = (122, 64, 60)
+CHAIR_LIGHT = (176, 110, 100)
+SKIN = (242, 196, 160)
+SKIN_SHADE = (222, 170, 132)
+GREY_HAIR = (226, 226, 228)
+SWEATER = (86, 118, 140)
+TROUSERS = (96, 88, 96)
+SLIPPER = (120, 76, 56)
+CAKE = (250, 240, 224)
+ICING = (240, 150, 170)
+CANDLE = (250, 220, 120)
+FLAME = (252, 170, 60)
+BALLOON_COLORS = [(226, 84, 84), (84, 150, 220), (250, 196, 80),
+                  (120, 196, 130), (190, 130, 220)]
 
 
-GLYPH = {
-'A':'..#...#.#.#...#######...#',
-'B':'####.#...#####.#...#####.',
-'C':'.###.#....#....#.....###.',
-'D':'####.#...##...##...#####.',
-'E':'######....####.#....#####',
-'F':'######....####.#....#....',
-'G':'.###.#....#.####...#.###.',
-'H':'#...##...#######...##...#',
-'I':'.###...#....#....#...###.',
-'J':'..###....#....##...#.###.',
-'K':'#...##..#.###..#..#.#...#',
-'L':'#....#....#....#....#####',
-'M':'#...###.###.#.##...##...#',
-'N':'#...###..##.#.##..###...#',
-'O':'.###.#...##...##...#.###.',
-'P':'####.#...#####.#....#....',
-'Q':'.###.#...##...##.#.#.##.#',
-'R':'####.#...#####.#..#.#...#',
-'S':'.#####.....###.....#####.',
-'T':'#####..#....#....#....#..',
-'U':'#...##...##...##...#.###.',
-'V':'#...##...##...#.#.#...#..',
-'W':'#...##...##.#.###.###...#',
-'X':'#...#.#.#...#...#.#.#...#',
-'Y':'#...#.#.#...#....#....#..',
-'Z':'#####...#...#...#...#####',
-'0':'.###.#..###.#.###..#.###.',
-'1':'..#...##....#....#...###.',
-'2':'.###.#...#...#...#..#####',
-'3':'.###.#...#..##.#...#.###.',
-'4':'...#...##..#.#.#####...#.',
-'5':'######....####.....#####.',
-'6':'.###.#....####.#...#.###.',
-'7':'#####....#...#...#....#..',
-'8':'.###.#...#.###.#...#.###.',
-'9':'.###.#...#.####....#.###.',
-' ':'.........................',
-'.':'......................#..',
-',':'.................#...#...',
-"'":'..#....#.................',
-'-':'..........#####..........',
-'/':'....#...#...#...#...#....',
-':':'.......#.........#.......',
-'!':'..#....#....#.........#..',
-'?':'.###.#...#...#........#..',
-'&':'.##..#.#...#...#.#.#.##.#',
-'(':'...#...#....#....#.....#.',
-')':'.#.....#....#....#...#...',
-}
-def text(x, y, s, px, c, align="left"):
-    w = len(s) * 6 * px - px
-    if align == "center": x -= w / 2
-    if align == "right": x -= w
-    for ch in s.upper():
-        g = GLYPH.get(ch, GLYPH[" "])
-        for i, bit in enumerate(g):
-            if bit == "#":
-                rect(x + (i % 5) * px, y + (i // 5) * px, x + (i % 5 + 1) * px, y + (i // 5 + 1) * px, c)
-        x += 6 * px
+def font(size: int) -> ImageFont.FreeTypeFont:
+    """Load DejaVu Sans Bold at the requested size."""
+    path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+    return ImageFont.truetype(path, size)
 
 
-rect(0,0,1024,1024,(250,232,208)); rect(0,800,1024,1024,(186,140,96))
-for x in range(0,1024,170): rect(x,800,x+5,1024,(166,122,82))
-# bunting + balloons
-for i in range(14):
-    x=20+i*74; y=46+40*math.sin(i/2.1)
-    poly([(x,y),(x+58,y+8),(x+29,y+64)],[(220,80,90),(250,190,80),(90,180,160),(130,150,230)][i%4])
-for x,y,c in [(110,300,(220,80,90)),(190,240,(250,190,80)),(920,280,(90,180,160)),(845,215,(240,150,190))]:
-    ellipse(x,y,56,70,c); poly([(x-10,y+68),(x+10,y+68),(x,y+86)],c); line(x,y+86,x+16,y+190,4,(150,120,100))
-# family left: woman with cake, kid with party blower
-def person(x,y,skin,hair,shirt,hat):
-    ellipse(x,y+190,86,130,shirt)
-    circle(x,y,72,skin)
-    poly([(x-72,y-18),(x+72,y-18),(x,y-118)],hair)
-    poly([(x-40,y-78),(x+40,y-78),(x,y-168)],hat); circle(x,y-172,16,(255,255,255))
-    circle(x-26,y+2,9,(50,40,36)); circle(x+26,y+2,9,(50,40,36))
-    ellipse(x,y+38,20,13,(150,80,70))
-person(205,470,(246,198,160),(96,62,44),(220,110,120),(90,180,160))
-line(262,630,318,668,42,(220,110,120)); ellipse(318,700,104,20,(210,214,220))
-rect(238,622,398,696,(250,240,224)); rect(238,622,398,650,(240,150,175))
-for i in range(5):
-    x=258+i*28; rect(x,580,264+i*28,622,(120,190,230)); circle(x+3,572,9,(250,180,60))
-person(150,690,(238,184,140),(60,44,36),(90,150,220),(250,190,80))
-line(205,800,300,760,36,(90,150,220)); poly([(300,760),(372,742),(376,762),(306,780)],(240,150,175))
-# family right: man mid-shout-whisper, girl clapping
-person(830,470,(232,176,132),(70,70,76),(80,160,120),(220,80,90))
-line(765,620,690,700,44,(80,160,120)); circle(682,708,30,(232,176,132))
-person(885,695,(250,206,170),(150,96,58),(160,120,220),(130,150,230))
-line(825,800,745,745,36,(160,120,220)); circle(738,740,26,(250,206,170))
-line(930,805,985,735,36,(160,120,220)); circle(990,728,26,(250,206,170))
-# grandpa asleep in armchair, centre
-rect(352,470,672,880,(150,84,74)); rect(352,470,672,560,(168,98,86))
-rect(322,640,412,900,(136,74,66)); rect(612,640,702,900,(136,74,66))
-ellipse(512,760,150,170,(96,120,150))
-line(430,820,420,950,58,(80,96,128)); line(594,820,604,950,58,(80,96,128))
-ellipse(414,962,56,26,(90,62,48)); ellipse(610,962,56,26,(90,62,48))
-line(410,690,352,790,52,(96,120,150)); line(614,690,672,790,52,(96,120,150))
-circle(348,798,32,(246,198,160)); circle(676,798,32,(246,198,160))
-circle(512,505,104,(246,198,160))
-ellipse(512,585,86,58,(248,248,246))
-poly([(430,455),(594,455),(560,360),(512,420),(464,360)],(248,248,246))
-circle(408,500,26,(248,248,246)); circle(616,500,26,(248,248,246))
-for cx in (468,556):
-    for i in range(17):
-        a=math.pi*(i/16); circle(cx-26+52*(i/16),492+12*math.sin(a),6,(90,70,60))
-ellipse(512,528,20,15,(232,170,140))
-circle(512,610,16,(150,80,70))
-poly([(452,420),(548,420),(512,300)],(250,190,80)); circle(512,296,18,(220,80,90))
-rect(452,420,548,444,(220,80,90))
-# sleep Zs drawn as strokes, growing
-for x,y,s in [(640,360,22),(700,300,32),(775,225,44)]:
-    line(x,y,x+s,y,9,(110,130,180)); line(x+s,y,x,y+s,9,(110,130,180)); line(x,y+s,x+s,y+s,9,(110,130,180))
-save()
+def draw_room(draw: ImageDraw.ImageDraw) -> None:
+    """Wall, skirting, floorboards and a round rug."""
+    draw.rectangle([0, 0, CANVAS, 690], fill=WALL)
+    draw.rectangle([0, 668, CANVAS, 692], fill=(220, 200, 170))
+    draw.rectangle([0, 692, CANVAS, CANVAS], fill=FLOOR)
+    for y in range(736, CANVAS, 56):
+        draw.line([0, y, CANVAS, y], fill=FLOOR_LINE, width=3)
+    draw.ellipse([190, 780, 834, 990], fill=(206, 120, 104))
+    draw.ellipse([250, 806, 774, 964], fill=(222, 146, 124))
 
+
+def draw_bunting(draw: ImageDraw.ImageDraw) -> None:
+    """Two swags of triangular party bunting across the wall."""
+    rng = random.Random(5)
+    for base_y, sag in [(70, 90), (150, 70)]:
+        points = []
+        for step in range(33):
+            x = step * CANVAS / 32
+            y = base_y + sag * math.sin(math.pi * step / 32)
+            points.append((x, y))
+        draw.line(points, fill=(150, 120, 90), width=3)
+        for index in range(1, 32, 2):
+            x, y = points[index]
+            color = BALLOON_COLORS[index % len(BALLOON_COLORS)]
+            draw.polygon([(x - 24, y), (x + 24, y), (x, y + 52)],
+                         fill=color)
+    del rng
+
+
+def draw_armchair(draw: ImageDraw.ImageDraw) -> None:
+    """Grandpa's big wingback armchair in the centre."""
+    draw.rounded_rectangle([330, 330, 694, 760], 60, fill=CHAIR_DARK)
+    draw.rounded_rectangle([362, 362, 662, 640], 48, fill=CHAIR)
+    draw.rounded_rectangle([300, 540, 404, 800], 44, fill=CHAIR)
+    draw.rounded_rectangle([620, 540, 724, 800], 44, fill=CHAIR)
+    draw.rounded_rectangle([386, 620, 638, 780], 36, fill=CHAIR_LIGHT)
+    draw.rectangle([360, 780, 404, 836], fill=(96, 64, 44))
+    draw.rectangle([620, 780, 664, 836], fill=(96, 64, 44))
+    # Button tufting on the chair back.
+    for x in (440, 512, 584):
+        for y in (430, 510):
+            draw.ellipse([x - 7, y - 7, x + 7, y + 7], fill=CHAIR_DARK)
+
+
+def draw_grandpa(draw: ImageDraw.ImageDraw) -> None:
+    """Asleep: head tipped back, mouth open, hands folded."""
+    # Legs stretched out in front of the chair.
+    draw.polygon([(430, 700), (500, 700), (486, 880), (414, 880)],
+                 fill=TROUSERS)
+    draw.polygon([(524, 700), (594, 700), (610, 880), (538, 880)],
+                 fill=TROUSERS)
+    draw.ellipse([392, 864, 500, 910], fill=SLIPPER)
+    draw.ellipse([524, 864, 632, 910], fill=SLIPPER)
+    # Sweater torso slumped into the cushions.
+    draw.ellipse([404, 470, 620, 740], fill=SWEATER)
+    draw.rectangle([404, 640, 620, 706], fill=SWEATER)
+    # Arms resting on the chair arms, hands folded on the belly.
+    draw.line([430, 540, 356, 640], fill=SWEATER, width=52)
+    draw.line([594, 540, 668, 640], fill=SWEATER, width=52)
+    draw.ellipse([332, 616, 384, 664], fill=SKIN)
+    draw.ellipse([640, 616, 692, 664], fill=SKIN)
+    draw.ellipse([472, 636, 552, 686], fill=SKIN)
+    # Head tipped back against the chair.
+    draw.ellipse([432, 330, 592, 516], fill=SKIN)
+    # Grey hair at the sides and a bald crown.
+    draw.ellipse([420, 360, 478, 486], fill=GREY_HAIR)
+    draw.ellipse([546, 360, 604, 486], fill=GREY_HAIR)
+    # Bushy eyebrows over firmly closed eyes.
+    draw.arc([452, 402, 500, 440], start=200, end=340,
+             fill=GREY_HAIR, width=10)
+    draw.arc([524, 402, 572, 440], start=200, end=340,
+             fill=GREY_HAIR, width=10)
+    draw.arc([456, 416, 496, 448], start=15, end=165,
+             fill=(90, 70, 60), width=5)
+    draw.arc([528, 416, 568, 448], start=15, end=165,
+             fill=(90, 70, 60), width=5)
+    # Spectacles slipped down the nose.
+    draw.ellipse([448, 412, 504, 462], outline=(80, 80, 88), width=4)
+    draw.ellipse([520, 412, 576, 462], outline=(80, 80, 88), width=4)
+    draw.line([504, 430, 520, 430], fill=(80, 80, 88), width=4)
+    # Nose, moustache and open snoring mouth.
+    draw.ellipse([496, 446, 528, 486], fill=SKIN_SHADE)
+    draw.ellipse([462, 478, 562, 516], fill=GREY_HAIR)
+    draw.ellipse([492, 500, 532, 540], fill=(120, 66, 62))
+    # Party hat, slightly askew, with a pompom.
+    draw.polygon([(462, 352), (560, 338), (530, 196)], fill=(226, 84, 84))
+    draw.polygon([(486, 292), (546, 284), (538, 240), (502, 248)],
+                 fill=(250, 220, 120))
+    draw.ellipse([508, 168, 552, 212], fill=(250, 240, 224))
+
+
+def draw_sleep_marks(draw: ImageDraw.ImageDraw) -> None:
+    """Three drifting Z letters above the sleeping head."""
+    for size, x, y in [(44, 620, 300), (62, 672, 238), (84, 736, 158)]:
+        draw.text((x, y), "Z", font=font(size), fill=(110, 130, 170))
+
+
+def draw_cake_bearer(draw: ImageDraw.ImageDraw) -> None:
+    """Left relative tiptoeing in with the birthday cake."""
+    # Body leaning forward on tiptoe.
+    draw.polygon([(120, 560), (210, 540), (226, 800), (128, 812)],
+                 fill=(96, 160, 130))
+    draw.line([160, 800, 150, 920], fill=(70, 76, 96), width=34)
+    draw.line([204, 796, 238, 912], fill=(70, 76, 96), width=34)
+    draw.ellipse([118, 906, 186, 938], fill=(60, 52, 52))
+    draw.ellipse([216, 898, 284, 930], fill=(60, 52, 52))
+    # Head with a finger pressed to whispering lips.
+    draw.ellipse([118, 420, 226, 540], fill=SKIN)
+    draw.arc([112, 404, 232, 500], start=180, end=360,
+             fill=(70, 48, 36), width=30)
+    draw.ellipse([188, 470, 202, 486], fill=(60, 48, 44))
+    draw.line([196, 500, 196, 536], fill=SKIN_SHADE, width=12)
+    # Arms stretched out holding the cake tray.
+    draw.line([196, 580, 300, 612], fill=(96, 160, 130), width=36)
+    draw.ellipse([186, 616, 398, 648], fill=(190, 194, 200))
+    # Two cake tiers with icing drips.
+    draw.rounded_rectangle([212, 552, 372, 624], 14, fill=CAKE)
+    draw.rounded_rectangle([212, 552, 372, 586], 14, fill=ICING)
+    draw.rounded_rectangle([240, 496, 344, 560], 12, fill=CAKE)
+    draw.rounded_rectangle([240, 496, 344, 526], 12, fill=ICING)
+    for x in (252, 292, 332):
+        draw.ellipse([x - 10, 516, x + 10, 544], fill=ICING)
+    # Three lit candles.
+    for x in (262, 292, 322):
+        draw.rectangle([x - 6, 452, x + 6, 500], fill=CANDLE)
+        draw.ellipse([x - 9, 420, x + 9, 454], fill=FLAME)
+        draw.ellipse([x - 4, 432, x + 4, 452], fill=(255, 230, 160))
+
+
+def draw_balloon_holder(draw: ImageDraw.ImageDraw) -> None:
+    """Right relative clutching balloons, mid whisper-shout."""
+    draw.polygon([(820, 552), (912, 566), (900, 806), (806, 796)],
+                 fill=(220, 150, 70))
+    draw.line([838, 796, 824, 918], fill=(84, 70, 92), width=34)
+    draw.line([882, 800, 916, 910], fill=(84, 70, 92), width=34)
+    draw.ellipse([792, 904, 860, 936], fill=(60, 52, 52))
+    draw.ellipse([894, 896, 962, 928], fill=(60, 52, 52))
+    # Head turned toward grandpa, mouth in a silent shout.
+    draw.ellipse([800, 414, 912, 538], fill=SKIN)
+    draw.arc([794, 398, 918, 494], start=180, end=360,
+             fill=(40, 36, 40), width=30)
+    draw.ellipse([820, 466, 836, 482], fill=(60, 48, 44))
+    draw.ellipse([806, 494, 842, 530], fill=(140, 76, 70))
+    # Raised arm holding balloon strings.
+    draw.line([884, 570, 946, 452], fill=(220, 150, 70), width=36)
+    draw.ellipse([928, 428, 968, 468], fill=SKIN)
+    # The other hand cupped beside the mouth.
+    draw.line([824, 580, 786, 522], fill=(220, 150, 70), width=34)
+    draw.ellipse([762, 492, 806, 538], fill=SKIN)
+    # Balloons bobbing overhead.
+    spots = [(856, 250), (936, 300), (788, 316), (900, 168), (972, 200)]
+    for index, (cx, cy) in enumerate(spots):
+        color = BALLOON_COLORS[index % len(BALLOON_COLORS)]
+        draw.line([948, 440, cx, cy + 74], fill=(120, 110, 100), width=2)
+        draw.ellipse([cx - 56, cy - 70, cx + 56, cy + 70], fill=color)
+        draw.ellipse([cx - 34, cy - 48, cx - 8, cy - 12],
+                     fill=(255, 255, 255))
+        draw.polygon([(cx - 8, cy + 68), (cx + 8, cy + 68),
+                      (cx, cy + 84)], fill=color)
+
+
+def draw_blower_kid(draw: ImageDraw.ImageDraw) -> None:
+    """A child at the front, party blower half unrolled, frozen."""
+    draw.polygon([(724, 742), (800, 742), (812, 920), (712, 920)],
+                 fill=(90, 140, 210))
+    draw.ellipse([712, 606, 812, 716], fill=SKIN)
+    draw.arc([706, 590, 818, 678], start=180, end=360,
+             fill=(96, 62, 40), width=26)
+    draw.ellipse([736, 656, 750, 672], fill=(60, 48, 44))
+    draw.ellipse([772, 656, 786, 672], fill=(60, 48, 44))
+    # Blower pointing left toward grandpa, paper tongue unrolling.
+    draw.line([724, 692, 640, 700], fill=(226, 84, 84), width=14)
+    draw.polygon([(640, 688), (640, 714), (556, 726), (556, 676)],
+                 fill=(250, 220, 120))
+    draw.line([740, 770, 700, 712], fill=(90, 140, 210), width=30)
+    draw.ellipse([682, 690, 722, 728], fill=SKIN)
+
+
+def render() -> Image.Image:
+    """Compose the surprise scene back to front."""
+    image = Image.new("RGB", (CANVAS, CANVAS), WALL)
+    draw = ImageDraw.Draw(image)
+    draw_room(draw)
+    draw_bunting(draw)
+    draw_armchair(draw)
+    draw_grandpa(draw)
+    draw_sleep_marks(draw)
+    draw_cake_bearer(draw)
+    draw_balloon_holder(draw)
+    draw_blower_kid(draw)
+    return image
+
+
+def main() -> None:
+    image = render()
+    target = Path(__file__).resolve().parent / "preview.png"
+    image.save(target, format="PNG", optimize=True)
+    size = target.stat().st_size
+    if image.size != (CANVAS, CANVAS):
+        raise ValueError(f"unexpected size {image.size}")
+    if size > MAX_BYTES:
+        raise ValueError(f"preview is {size} bytes, over 1 MiB")
+    print(f"wrote {target} {image.size[0]}x{image.size[1]} PNG, {size} bytes")
+
+
+if __name__ == "__main__":
+    main()
